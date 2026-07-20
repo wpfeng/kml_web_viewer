@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://earth.google.com/kml/2.1">
+<Document>
+	<name>geo_20210528_20210919_T45A.phs</name>
+	<GroundOverlay>
+		<name>GMT Image Overlay</name>
+		<Icon>
+			<href>geo_20210528_20210919_T45A.phs.png</href>
+		</Icon>
+		<altitudeMode>clampToGround</altitudeMode>
+		<LatLonBox>
+			<north>30.958333</north>
+			<south>30.291667</south>
+			<east>-8.088889</east>
+			<west>-9.088889</west>
+		</LatLonBox>
+		<Region>
+		<LatLonAltBox>
+			<north>30.958333</north>
+			<south>30.291667</south>
+			<east>-8.088889</east>
+			<west>-9.088889</west>
+		</LatLonAltBox>
+		</Region>
+	</GroundOverlay>
+</Document>
+</kml>
