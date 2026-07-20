@@ -95,6 +95,23 @@ baseLayers["OpenStreetMap"].addTo(map);
 L.control.layers(baseLayers, null, { position: 'topleft' }).addTo(map);
 L.control.scale().addTo(map);
 
+// ---------------- 鼠标实时坐标显示（右下角，格式 XXX.ddd） ----------------
+const coordCtl = L.control({ position: 'bottomright' });
+coordCtl.onAdd = function () {
+  this._div = L.DomUtil.create('div', 'coord-box');
+  this._div.style.cssText = 'background:rgba(255,255,255,0.85);padding:3px 8px;border-radius:4px;' +
+    'font-size:12px;font-family:Consolas,Menlo,monospace;box-shadow:0 1px 5px rgba(0,0,0,0.3);';
+  this._div.innerHTML = 'Lon: --.---, Lat: --.---';
+  return this._div;
+};
+coordCtl.addTo(map);
+map.on('mousemove', function (e) {
+  coordCtl._div.innerHTML = 'Lon: ' + e.latlng.lng.toFixed(3) + ', Lat: ' + e.latlng.lat.toFixed(3);
+});
+map.on('mouseout', function () {
+  coordCtl._div.innerHTML = 'Lon: --.---, Lat: --.---';
+});
+
 // 图层分组：加载的 KML 要素 + 手绘要素
 const loadedGroup = L.featureGroup().addTo(map);
 const drawnItems  = L.featureGroup().addTo(map);
