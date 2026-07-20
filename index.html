@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>KML/KMZ 浏览器与绘制编辑器</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css"/>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet-draw@1.0.4/dist/leaflet.draw.css"/>
+<style>
+  html, body { height: 100%; margin: 0; font-family: "Microsoft YaHei", "PingFang SC", sans-serif; }
+  #map { position: absolute; top: 0; bottom: 0; left: 0; right: 0; }
+  .panel {
+    position: absolute; top: 10px; right: 10px; z-index: 1000;
+    background: rgba(255,255,255,0.95); border-radius: 8px; padding: 12px 14px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.3); width: 240px; font-size: 13px;
+  }
+  .panel h3 { margin: 0 0 8px; font-size: 14px; }
+  .panel button {
+    display: block; width: 100%; margin: 6px 0; padding: 7px 0;
+    border: none; border-radius: 5px; cursor: pointer; font-size: 13px;
+    background: #2b7bbb; color: #fff;
+  }
+  .panel button:hover { background: #1f5f96; }
+  .panel button.danger { background: #c0392b; }
+  .panel button.danger:hover { background: #962d22; }
+  .panel input[type=file] { width: 100%; font-size: 12px; }
+  .panel label { font-size: 12px; color: #333; }
+  #status { font-size: 12px; color: #555; margin-top: 6px; word-break: break-all; }
+  .layerlist { max-height: 150px; overflow-y: auto; margin-top: 6px; font-size: 12px; }
+  .layerlist div { padding: 2px 4px; border-bottom: 1px solid #eee; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="panel">
+  <h3>KML / KMZ 工具</h3>
+  <label>打开本地 KML / KMZ（可多选，含引用的图片）：</label>
+  <input type="file" id="fileInput" accept=".kml,.kmz,.png,.jpg,.jpeg,.gif,.webp,.bmp" multiple/>
+  <label style="margin-top:6px;display:block;">本地数据目录（可选，解析图片相对路径用）：</label>
+  <input type="text" id="dirInput" placeholder="如 D:\data 或 /home/user/data" style="width:100%;font-size:12px;box-sizing:border-box;"/>
+  <label style="margin-top:6px;display:block;">覆盖层透明度：<span id="opacityVal">100</span>%</label>
+  <input type="range" id="opacityRange" min="0" max="100" value="100" style="width:100%;"/>
+  <label style="display:block;margin-top:4px;"><input type="checkbox" id="nanTransparent" checked/> NaN/背景区域自动透明</label>
+  <label style="display:block;margin-top:2px;">颜色容差：<input type="number" id="nanTol" value="10" min="0" max="128" style="width:52px;font-size:12px;"/></label>
+  <hr style="margin:8px 0;border:none;border-top:1px solid #ddd"/>
+  <div style="font-size:13px;"><b>样式设置</b>（先点击地图上的要素）</div>
+  <div id="selInfo" style="font-size:12px;color:#555;margin:3px 0;">当前选中：无</div>
+  <div style="display:flex;gap:6px;align-items:center;font-size:12px;margin:2px 0;">
+    <span>线条</span><input type="color" id="stColor" value="#8e44ad" style="width:34px;height:22px;padding:0;border:none;"/>
+    <span>宽</span><input type="number" id="stWeight" value="3" min="0" max="20" style="width:44px;font-size:12px;"/>
+    <span>不透明</span><input type="range" id="stOpacity" min="0" max="100" value="100" style="flex:1;"/>
+  </div>
+  <div style="display:flex;gap:6px;align-items:center;font-size:12px;margin:2px 0;">
+    <span>填充</span><input type="color" id="stFill" value="#8e44ad" style="width:34px;height:22px;padding:0;border:none;"/>
+    <span>不透明</span><input type="range" id="stFillOpacity" min="0" max="100" value="20" style="flex:1;"/>
+    <span>点半径</span><input type="number" id="stRadius" value="8" min="1" max="30" style="width:44px;font-size:12px;"/>
+  </div>
+  <button id="btnApplyStyle" style="background:#117a65;">应用到选中要素</button>
+  <button id="btnApplyAll" style="background:#117a65;">应用到全部矢量图层</button>
+  <button id="btnExportDownload">导出 KML（浏览器下载）</button>
+  <button id="btnExportServer">保存 KML 到服务器目录</button>
+  <button id="btnExportPng" style="background:#6c3483;">导出地图为 PNG</button>
+  <button id="btnClear" class="danger">清空所有图层</button>
+  <div class="layerlist" id="layerList"></div>
+  <div id="status">就绪</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tmcw/togeojson@5.8.1/dist/togeojson.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet-imageoverlay-rotated@0.2.1/Leaflet.ImageOverlay.Rotated.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+<script>
+// ---------------- 地图与底图 ----------------
+// preferCanvas: 矢量图层用 Canvas 渲染（而非 SVG），html2canvas 导出 PNG 时才能完整截取
+const map = L.map('map', { center: [30, 110], zoom: 4, worldCopyJump: true, preferCanvas: true });
+
+// crossOrigin: true 是为了让瓦片能合入 canvas，支持"导出地图为 PNG"
+const baseLayers = {
+  "OpenStreetMap": L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, crossOrigin: true, attribution: '&copy; OpenStreetMap contributors'
+  }),
+  "Esri 卫星影像": L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 19, crossOrigin: true, attribution: 'Esri, Maxar, Earthstar Geographics'
+  }),
+  "Esri 地形": L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 19, crossOrigin: true, attribution: 'Esri'
+  }),
+  "CartoDB 暗色": L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    maxZoom: 19, crossOrigin: true, attribution: '&copy; OpenStreetMap &copy; CARTO'
+  })
+};
+baseLayers["OpenStreetMap"].addTo(map);
+L.control.layers(baseLayers, null, { position: 'topleft' }).addTo(map);
+L.control.scale().addTo(map);
+
+// 图层分组：加载的 KML 要素 + 手绘要素
+const loadedGroup = L.featureGroup().addTo(map);
+const drawnItems  = L.featureGroup().addTo(map);
+
+const statusEl = document.getElementById('status');
+function setStatus(msg) { statusEl.textContent = msg; }
+
+// ---------------- 内存管理：blob URL 统一登记与释放 ----------------
+// KMZ 解压图片、NaN 处理结果等都会创建 ObjectURL，不释放会持续占用内存
+const urlRegistry = new Set();
+function trackUrl(u) { urlRegistry.add(u); return u; }
+function releaseUrl(u) { if (u && urlRegistry.has(u)) { URL.revokeObjectURL(u); urlRegistry.delete(u); } }
+function releaseAllUrls() { urlRegistry.forEach(u => URL.revokeObjectURL(u)); urlRegistry.clear(); }
+
+// 已加载文件记录：文件名 -> { group, urls }，支持按文件替换/移除并释放其内存
+const loadedFiles = {};
+function removeLoadedFile(name) {
+  const rec = loadedFiles[name];
+  if (!rec) return;
+  rec.urls.forEach(releaseUrl);
+  loadedGroup.removeLayer(rec.group);
+  delete loadedFiles[name];
+  refreshLayerList();
+}
+
+// ---------------- 绘制控件（点/线/面） ----------------
+const drawControl = new L.Control.Draw({
+  position: 'topleft',
+  draw: {
+    marker: true,
+    polyline: { shapeOptions: { color: '#e74c3c', weight: 3 } },
+    polygon: { allowIntersection: false, shapeOptions: { color: '#2980b9', weight: 2 } },
+    rectangle: { shapeOptions: { color: '#27ae60', weight: 2 } },
+    circle: false,
+    circlemarker: false
+  },
+  edit: { featureGroup: drawnItems, edit: true, remove: true }
+});
+map.addControl(drawControl);
+
+function nameLayer(layer) {
+  const name = prompt('请输入要素名称（可留空）：', '');
+  layer.feature = layer.feature || { type: 'Feature', properties: {}, geometry: null };
+  layer.feature.properties = layer.feature.properties || {};
+  if (name) layer.feature.properties.name = name;
+  layer.bindTooltip(layer.feature.properties.name || '（未命名）');
+  refreshLayerList();
+}
+
+map.on(L.Draw.Event.CREATED, function (e) {
+  nameLayer(e.layer);
+  e.layer.on('click', () => selectLayer(e.layer));   // 点击选中以便修改样式
+  drawnItems.addLayer(e.layer);
+  setStatus('已添加一个手绘要素');
+});
+map.on(L.Draw.Event.EDITED, function () { setStatus('要素已编辑'); refreshLayerList(); });
+map.on(L.Draw.Event.DELETED, function () { setStatus('要素已删除'); refreshLayerList(); });
+
+// ---------------- 加载本地 KML / KMZ（含 GroundOverlay 图片覆盖层） ----------------
+const IMG_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'];
+function isImageName(n) { return IMG_EXTS.some(e => n.toLowerCase().endsWith(e)); }
+function baseName(p) { return p.replace(/\\/g, '/').split('/').pop(); }
+
+document.getElementById('fileInput').addEventListener('change', async function (ev) {
+  const files = Array.from(ev.target.files);
+  ev.target.value = '';
+  if (!files.length) return;
+
+  // 与 KML 一起多选的图片：按文件名注册，供 KML 中 <href> 匹配
+  const imageMap = {};  // 文件名/路径 -> objectURL
+  const mainFiles = [];
+  for (const f of files) {
+    if (isImageName(f.name)) imageMap[f.name] = trackUrl(URL.createObjectURL(f));
+    else mainFiles.push(f);
+  }
+  if (!mainFiles.length) { setStatus('请选择 .kml 或 .kmz 文件（可与图片一起多选）'); return; }
+
+  for (const file of mainFiles) {
+    setStatus('正在解析 ' + file.name + ' ...');
+    if (loadedFiles[file.name]) removeLoadedFile(file.name);   // 同名文件：替换旧图层，避免叠加占用内存
+    const group = L.layerGroup();
+    const urls = [];   // 本文件创建的 blob URL，移除文件时释放
+    try {
+      let kmlText;
+      if (/\.kmz$/i.test(file.name)) {
+        kmlText = await kmlFromZipBuffer(await file.arrayBuffer(), imageMap, urls);
+      } else {
+        kmlText = await file.text();
+      }
+      const dom = new DOMParser().parseFromString(kmlText, 'text/xml');
+      if (dom.querySelector('parsererror')) throw new Error('KML XML 解析失败');
+
+      // 1) 矢量要素（GroundOverlay 节点已剥离，不生成多余边框）
+      const v = addVectorDom(dom, group);
+      if (v.layer) { try { map.fitBounds(v.layer.getBounds().pad(0.1)); } catch (e) {} }
+
+      // 2) GroundOverlay 图片覆盖层（KML/KMZ 内嵌 PNG 等）
+      let ovCount = await addGroundOverlays(dom, imageMap, group, urls);
+      let vecCount = v.count;
+
+      // 3) NetworkLink 网络链接（USGS 事件页/数据订阅常见：文件内只有链接）
+      const stats = { vec: 0, ov: 0, nl: 0 };
+      await loadNetworkLinks(dom, group, urls, imageMap, 0, stats);
+      vecCount += stats.vec;
+      ovCount += stats.ov;
+
+      if (!vecCount && !ovCount) {
+        setStatus(file.name + '：未发现矢量要素或图片覆盖层');
+        urls.forEach(releaseUrl);
+        continue;
+      }
+
+      loadedFiles[file.name] = { group, urls };
+      loadedGroup.addLayer(group);
+      setStatus(file.name + '：矢量要素 ' + vecCount + ' 个，图片覆盖层 ' + ovCount + ' 个' +
+        (stats.nl ? '（含网络链接 ' + stats.nl + ' 个）' : ''));
+      refreshLayerList();
+    } catch (err) {
+      urls.forEach(releaseUrl);   // 失败也要释放已创建的 blob
+      setStatus('加载失败：' + err.message);
+    }
+  }
+});
+
+// 解析 KML 命名空间下的标签文本
+function kmlText(el, tag) {
+  const n = el.getElementsByTagNameNS('*', tag)[0] || el.getElementsByTagName(tag)[0];
+  return n ? n.textContent.trim() : '';
+}
+
+// ---------------- 矢量要素解析（剥离 GroundOverlay，避免多余边框） ----------------
+function addVectorDom(dom, group) {
+  const domVec = dom.cloneNode(true);
+  Array.from(domVec.getElementsByTagNameNS('*', 'GroundOverlay'))
+    .forEach(g => g.parentNode && g.parentNode.removeChild(g));
+  const geojson = toGeoJSON.kml(domVec);
+  const count = (geojson.features || []).length;
+  let layer = null;
+  if (count) {
+    layer = L.geoJSON(geojson, {
+      style: { color: '#8e44ad', weight: 3 },
+      pointToLayer: (f, latlng) => L.marker(latlng),
+      onEachFeature: (f, l) => {
+        const nm = (f.properties && f.properties.name) || '（未命名）';
+        l.bindTooltip(nm);
+        if (f.properties && f.properties.description) l.bindPopup(f.properties.description);
+        l.on('click', () => selectLayer(l));   // 点击选中以便修改样式
+      }
+    });
+    group.addLayer(layer);
+  }
+  return { count, layer };
+}
+
+// ---------------- KMZ 解压（本地文件与网络链接共用） ----------------
+function isZipBuffer(buf) {
+  const b = new Uint8Array(buf, 0, 2);
+  return b[0] === 0x50 && b[1] === 0x4b;   // 'PK' 头
+}
+async function kmlFromZipBuffer(buf, imageMap, urls) {
+  const zip = await JSZip.loadAsync(buf);
+  const kmlEntry = Object.values(zip.files).find(f => /\.kml$/i.test(f.name));
+  if (!kmlEntry) throw new Error('KMZ 中未找到 .kml 文件');
+  for (const [path, entry] of Object.entries(zip.files)) {
+    if (!entry.dir && isImageName(path)) {
+      const url = trackUrl(URL.createObjectURL(await entry.async('blob')));
+      if (urls) urls.push(url);
+      imageMap[path] = url;
+      imageMap[baseName(path)] = url;
+    }
+  }
+  return await kmlEntry.async('text');
+}
+
+// ---------------- NetworkLink 网络链接（USGS 等站点常用） ----------------
+// 先尝试浏览器直连（USGS 支持跨域）；失败再走 Flask /api/proxy 代理
+async function fetchRemoteBlob(url) {
+  try {
+    const r = await fetch(url);
+    if (r.ok) return await r.blob();
+  } catch (e) { /* 跨域受限，走代理 */ }
+  const r2 = await fetch('/api/proxy?url=' + encodeURIComponent(url));
+  if (!r2.ok) {
+    let msg = '代理下载失败 (' + r2.status + ')';
+    try { msg = (await r2.json()).error || msg; } catch (e) {}
+    throw new Error(msg);
+  }
+  return await r2.blob();
+}
+async function loadNetworkLinks(dom, group, urls, imageMap, depth, stats) {
+  if (depth > 3) return;   // 限制嵌套深度
+  const links = Array.from(dom.getElementsByTagNameNS('*', 'NetworkLink'));
+  for (const nl of links) {
+    const href = kmlText(nl, 'href');
+    if (!href || !/^https?:\/\//i.test(href)) continue;
+    try {
+      const blob = await fetchRemoteBlob(href);
+      const buf = await blob.arrayBuffer();
+      const text = isZipBuffer(buf)
+        ? await kmlFromZipBuffer(buf, imageMap, urls)   // 链接目标是 KMZ
+        : new TextDecoder('utf-8').decode(buf);
+      const dom2 = new DOMParser().parseFromString(text, 'text/xml');
+      if (dom2.querySelector('parsererror')) throw new Error('远端 KML 解析失败');
+      const v = addVectorDom(dom2, group);
+      stats.vec += v.count;
+      stats.ov += await addGroundOverlays(dom2, imageMap, group, urls);
+      stats.nl++;
+      await loadNetworkLinks(dom2, group, urls, imageMap, depth + 1, stats);   // 嵌套链接
+    } catch (err) {
+      setStatus('网络链接加载失败：' + href + '（' + err.message + '）');
+    }
+  }
+}
+
+// 图片 href 解析优先级：网络 URL > KMZ 内嵌 > 多选图片 > Flask 本地目录/绝对路径
+function resolveImageUrl(href, imageMap) {
+  if (!href) return null;
+  const h = decodeURIComponent(href.trim());
+  if (/^https?:\/\//i.test(h)) return h;
+  if (imageMap[h]) return imageMap[h];
+  if (imageMap[baseName(h)]) return imageMap[baseName(h)];
+  const dir = document.getElementById('dirInput').value.trim();
+  if (dir) return '/api/localfile?path=' + encodeURIComponent(dir.replace(/[\\/]+$/, '') + '/' + h);
+  if (/^([a-zA-Z]:[\\/]|\/|file:\/\/)/.test(h)) {
+    return '/api/localfile?path=' + encodeURIComponent(h.replace(/^file:\/\//, ''));
+  }
+  return null;
+}
+
+// ---------------- 覆盖层透明度控制 ----------------
+document.getElementById('opacityRange').addEventListener('input', function () {
+  const v = parseInt(this.value, 10);
+  document.getElementById('opacityVal').textContent = v;
+  const walk = g => g.eachLayer(l => {
+    if (l._groundInfo && l.setOpacity) l.setOpacity(v / 100);
+    else if (l.eachLayer) walk(l);   // 覆盖层在文件分组内，需递归
+  });
+  walk(loadedGroup);
+});
+function currentOpacity() { return parseInt(document.getElementById('opacityRange').value, 10) / 100; }
+
+// ---------------- NaN/背景区域自动透明 ----------------
+// 思路：NaN 区域导出为 PNG 后通常是统一的背景色。取四角小块的代表色作为背景色，
+// 把与任一背景色在容差内的像素置为透明；图片原有的 alpha 通道会保留。
+function processImageForNaN(url, tol) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';   // 网络图片若不允许跨域则回退原图
+    img.onload = () => {
+      try {
+        const cv = document.createElement('canvas');
+        cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+        const ctx = cv.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const id = ctx.getImageData(0, 0, cv.width, cv.height);
+        const d = id.data, w = cv.width, h = cv.height;
+
+        // 采样四角 5x5 区域，收集出现次数最多的颜色作为背景色候选
+        const bg = [];
+        const sample = (x0, y0) => {
+          const cnt = {};
+          for (let y = y0; y < Math.min(y0 + 5, h); y++)
+            for (let x = x0; x < Math.min(x0 + 5, w); x++) {
+              const i = (y * w + x) * 4;
+              const key = d[i] + ',' + d[i+1] + ',' + d[i+2];
+              cnt[key] = (cnt[key] || 0) + 1;
+            }
+          const top = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0];
+          if (top) bg.push(top[0].split(',').map(Number));
+        };
+        sample(0, 0); sample(w - 5, 0); sample(0, h - 5); sample(w - 5, h - 5);
+
+        const t2 = 3 * tol * tol;
+        const isBg = (r, g, b) => bg.some(c =>
+          (r-c[0])*(r-c[0]) + (g-c[1])*(g-c[1]) + (b-c[2])*(b-c[2]) <= t2);
+        let cleared = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i+3] === 0) continue;                    // 原本已透明
+          if (isBg(d[i], d[i+1], d[i+2])) { d[i+3] = 0; cleared++; }
+        }
+        if (cleared === 0) { cv.width = 0; cv.height = 0; resolve(url); return; }  // 没有匹配背景色，用原图
+        ctx.putImageData(id, 0, 0);
+        cv.toBlob(b => {
+          const u = b ? trackUrl(URL.createObjectURL(b)) : url;
+          cv.width = 0; cv.height = 0;   // 立即释放画布与 ImageData 内存
+          resolve(u);
+        }, 'image/png');
+      } catch (e) { resolve(url); }                      // canvas 被污染等情况回退
+    };
+    img.onerror = () => resolve(url);
+    img.src = url;
+  });
+}
+
+// 解析 <GroundOverlay>：Icon/href + LatLonBox（支持 rotation 旋转）
+async function addGroundOverlays(dom, imageMap, group, urls) {
+  const overlays = dom.getElementsByTagNameNS('*', 'GroundOverlay');
+  const nanOn = document.getElementById('nanTransparent').checked;
+  const tol = parseInt(document.getElementById('nanTol').value, 10) || 10;
+  const opacity = currentOpacity();
+  let count = 0;
+  for (const ov of overlays) {
+    const name = kmlText(ov, 'name') || '图片覆盖层';
+    const href = kmlText(ov, 'href');
+    const box = ov.getElementsByTagNameNS('*', 'LatLonBox')[0];
+    if (!box) continue;
+    const north = parseFloat(kmlText(box, 'north')), south = parseFloat(kmlText(box, 'south'));
+    const east = parseFloat(kmlText(box, 'east')), west = parseFloat(kmlText(box, 'west'));
+    const rot = parseFloat(kmlText(box, 'rotation') || '0');
+    if ([north, south, east, west].some(isNaN)) continue;
+
+    let url = resolveImageUrl(href, imageMap);
+    if (!url) {
+      setStatus('未找到图片：' + href + '（可将图片与 KML 一起多选，或填写本地数据目录）');
+      continue;
+    }
+    if (nanOn) {
+      const processed = await processImageForNaN(url, tol);   // NaN/背景区域透明化
+      if (processed !== url) urls.push(processed);            // 处理结果随文件一起释放
+      url = processed;
+    }
+
+    let layer;
+    if (rot && L.imageOverlay.rotated) {
+      // KML 规范：绕覆盖层中心逆时针旋转 rot 度，换算旋转后的角点
+      const th = rot * Math.PI / 180, cos = Math.cos(th), sin = Math.sin(th);
+      const cx = (east + west) / 2, cy = (north + south) / 2;
+      const corner = (lon, lat) => {
+        const dx = lon - cx, dy = lat - cy;
+        return L.latLng(cy + dx * sin + dy * cos, cx + dx * cos - dy * sin);
+      };
+      layer = L.imageOverlay.rotated(url,
+        corner(west, north), corner(east, north), corner(west, south), { opacity: opacity });
+    } else {
+      layer = L.imageOverlay(url, [[south, west], [north, east]], { opacity: opacity });
+    }
+    layer.bindTooltip(name);
+    layer._groundInfo = { name, href, north, south, east, west, rotation: rot };
+    group.addLayer(layer);
+    count++;
+  }
+  return count;
+}
+
+// ---------------- 图层清单（勾选显隐 + 按文件移除） ----------------
+const hiddenDrawn = {};   // 被隐藏的手绘要素：stamp -> layer（保留数据，仅不显示）
+
+function refreshLayerList() {
+  const list = document.getElementById('layerList');
+  let html = '<b>当前图层：</b>';
+  // 手绘要素（含被隐藏的）
+  const drawnEntry = l => {
+    const id = L.stamp(l);
+    const nm = (l.feature && l.feature.properties && l.feature.properties.name) || l.constructor.name;
+    const vis = drawnItems.hasLayer(l);
+    html += '<div><label style="font-size:12px;cursor:pointer;"><input type="checkbox" data-drawn="' + id + '"' +
+      (vis ? ' checked' : '') + '/> 绘：' + nm + '</label></div>';
+  };
+  drawnItems.eachLayer(drawnEntry);
+  Object.values(hiddenDrawn).forEach(drawnEntry);
+  // 加载的文件图层
+  for (const name of Object.keys(loadedFiles)) {
+    const rec = loadedFiles[name];
+    const vis = loadedGroup.hasLayer(rec.group);
+    const safe = name.replace(/"/g, '&quot;');
+    html += '<div><label style="font-size:12px;cursor:pointer;"><input type="checkbox" data-vis="' + safe + '"' +
+      (vis ? ' checked' : '') + '/> ' + name + '</label> ' +
+      '<a href="#" data-rm="' + safe + '" style="color:#c0392b;">移除</a></div>';
+  }
+  if (drawnItems.getLayers().length === 0 && Object.keys(hiddenDrawn).length === 0 &&
+      Object.keys(loadedFiles).length === 0) html += '<div>（空）</div>';
+  list.innerHTML = html;
+}
+
+// 勾选框：显示/隐藏（change 事件）
+document.getElementById('layerList').addEventListener('change', function (e) {
+  const t = e.target;
+  if (!t.getAttribute) return;
+  // 文件图层显隐
+  const fname = t.getAttribute('data-vis');
+  if (fname) {
+    const rec = loadedFiles[fname];
+    if (!rec) return;
+    if (t.checked) loadedGroup.addLayer(rec.group);
+    else loadedGroup.removeLayer(rec.group);
+    setStatus((t.checked ? '已显示：' : '已隐藏：') + fname);
+    return;
+  }
+  // 手绘要素显隐
+  const did = t.getAttribute('data-drawn');
+  if (did) {
+    let l = hiddenDrawn[did] || null;
+    if (!l) drawnItems.eachLayer(x => { if (String(L.stamp(x)) === did) l = x; });
+    if (!l) return;
+    if (t.checked) { drawnItems.addLayer(l); delete hiddenDrawn[did]; }
+    else { drawnItems.removeLayer(l); hiddenDrawn[did] = l; }
+    setStatus((t.checked ? '已显示手绘要素' : '已隐藏手绘要素'));
+    refreshLayerList();
+  }
+});
+
+// 移除按钮：删除图层并释放内存（click 事件）
+document.getElementById('layerList').addEventListener('click', function (e) {
+  const rm = e.target.getAttribute && e.target.getAttribute('data-rm');
+  if (rm) {
+    e.preventDefault();
+    removeLoadedFile(rm);   // 移除图层并释放该文件的 blob 内存
+    setStatus('已移除：' + rm);
+  }
+});
+
+// ---------------- 要素样式修改（线型/颜色/填充/点符号） ----------------
+let selectedLayer = null;
+function layerName(l) {
+  return (l.feature && l.feature.properties && l.feature.properties.name) ||
+         (l._groundInfo && l._groundInfo.name) || '';
+}
+function selectLayer(l) {
+  if (l._groundInfo) { setStatus('图片覆盖层请用上方透明度滑块调节'); return; }
+  selectedLayer = l;
+  document.getElementById('selInfo').textContent = '当前选中：' + (layerName(l) || l.constructor.name);
+  // 把控件值同步为该要素当前样式
+  const o = l.options || {};
+  if (o.color) document.getElementById('stColor').value = o.color;
+  if (o.weight != null) document.getElementById('stWeight').value = o.weight;
+  if (o.opacity != null) document.getElementById('stOpacity').value = Math.round(o.opacity * 100);
+  if (o.fillColor && /^#/.test(o.fillColor)) document.getElementById('stFill').value = o.fillColor;
+  if (o.fillOpacity != null) document.getElementById('stFillOpacity').value = Math.round(o.fillOpacity * 100);
+  if (o.radius != null) document.getElementById('stRadius').value = o.radius;
+}
+function readStyleUI() {
+  return {
+    color: document.getElementById('stColor').value,
+    weight: parseFloat(document.getElementById('stWeight').value) || 2,
+    opacity: parseInt(document.getElementById('stOpacity').value, 10) / 100,
+    fillColor: document.getElementById('stFill').value,
+    fillOpacity: parseInt(document.getElementById('stFillOpacity').value, 10) / 100,
+    radius: parseFloat(document.getElementById('stRadius').value) || 8
+  };
+}
+function findParentGroup(target) {
+  let found = null;
+  const search = g => g.eachLayer(l => { if (l === target) found = g; else if (l.eachLayer) search(l); });
+  search(loadedGroup);
+  if (!found) search(drawnItems);
+  return found;
+}
+function applyStyleTo(l, st) {
+  if (l instanceof L.Marker && !(l instanceof L.CircleMarker)) {
+    // 默认图标标注无法改色 -> 替换为彩色圆点符号
+    const cm = L.circleMarker(l.getLatLng(), {
+      radius: st.radius, color: st.color, weight: Math.min(st.weight, 3),
+      opacity: st.opacity, fillColor: st.fillColor, fillOpacity: Math.max(st.fillOpacity, 0.6)
+    });
+    cm.feature = l.feature;
+    if (l.getTooltip && l.getTooltip()) cm.bindTooltip(l.getTooltip().getContent());
+    cm.on('click', () => selectLayer(cm));
+    const parent = findParentGroup(l);
+    if (parent) { parent.removeLayer(l); parent.addLayer(cm); }
+    if (selectedLayer === l) selectedLayer = cm;
+    return;
+  }
+  if (l.setStyle) l.setStyle({
+    color: st.color, weight: st.weight, opacity: st.opacity,
+    fillColor: st.fillColor, fillOpacity: st.fillOpacity
+  });
+  if (l.setRadius) l.setRadius(st.radius);
+}
+document.getElementById('btnApplyStyle').addEventListener('click', function () {
+  if (!selectedLayer) { setStatus('请先在地图上点击一个要素'); return; }
+  applyStyleTo(selectedLayer, readStyleUI());
+  setStatus('已应用样式到：' + (layerName(selectedLayer) || '选中要素'));
+});
+document.getElementById('btnApplyAll').addEventListener('click', function () {
+  const st = readStyleUI();
+  const walk = g => g.eachLayer(l => {
+    if (l._groundInfo) return;
+    if (l.eachLayer) walk(l); else applyStyleTo(l, st);   // 兼容文件分组嵌套
+  });
+  walk(loadedGroup);
+  walk(drawnItems);
+  setStatus('已应用样式到全部矢量图层');
+});
+
+// ---------------- GeoJSON -> KML 导出（自实现，无额外依赖） ----------------
+function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function coordsStr(coords) {
+  // GeoJSON [lon,lat,(alt)] -> KML "lon,lat,alt lon,lat,alt"
+  return coords.map(c => c[0] + ',' + c[1] + ',' + (c[2] || 0)).join(' ');
+}
+function geomToKml(g) {
+  switch (g.type) {
+    case 'Point':
+      return '<Point><coordinates>' + coordsStr([g.coordinates]) + '</coordinates></Point>';
+    case 'MultiPoint':
+      return '<MultiGeometry>' + g.coordinates.map(c =>
+        '<Point><coordinates>' + coordsStr([c]) + '</coordinates></Point>').join('') + '</MultiGeometry>';
+    case 'LineString':
+      return '<LineString><tessellate>1</tessellate><coordinates>' + coordsStr(g.coordinates) + '</coordinates></LineString>';
+    case 'MultiLineString':
+      return '<MultiGeometry>' + g.coordinates.map(c =>
+        '<LineString><tessellate>1</tessellate><coordinates>' + coordsStr(c) + '</coordinates></LineString>').join('') + '</MultiGeometry>';
+    case 'Polygon':
+      return '<Polygon><outerBoundaryIs><LinearRing><coordinates>' + coordsStr(g.coordinates[0]) +
+        '</coordinates></LinearRing></outerBoundaryIs>' +
+        g.coordinates.slice(1).map(ring =>
+          '<innerBoundaryIs><LinearRing><coordinates>' + coordsStr(ring) + '</coordinates></LinearRing></innerBoundaryIs>').join('') +
+        '</Polygon>';
+    case 'MultiPolygon':
+      return '<MultiGeometry>' + g.coordinates.map(p =>
+        '<Polygon><outerBoundaryIs><LinearRing><coordinates>' + coordsStr(p[0]) + '</coordinates></LinearRing></outerBoundaryIs></Polygon>').join('') + '</MultiGeometry>';
+    case 'GeometryCollection':
+      return '<MultiGeometry>' + g.geometries.map(geomToKml).join('') + '</MultiGeometry>';
+    default: return '';
+  }
+}
+// 样式写入 KML：KML 颜色为 aabbggrr 顺序
+function hexToKmlColor(hex, opacity) {
+  const m = /^#?([0-9a-fA-F]{6})$/.exec(hex || '');
+  if (!m) return null;
+  const h = m[1].toLowerCase();
+  const a = Math.round((opacity == null ? 1 : opacity) * 255).toString(16).padStart(2, '0');
+  return a + h.slice(4, 6) + h.slice(2, 4) + h.slice(0, 2);
+}
+function styleToKml(o) {
+  if (!o) return '';
+  let s = '';
+  const lc = hexToKmlColor(o.color, o.opacity);
+  if (lc) s += '<LineStyle><color>' + lc + '</color><width>' + (o.weight || 2) + '</width></LineStyle>';
+  const fc = hexToKmlColor(o.fillColor || o.color, o.fillOpacity);
+  if (fc) s += '<PolyStyle><color>' + fc + '</color></PolyStyle>';
+  return s ? '<Style>' + s + '</Style>' : '';
+}
+function featureToPlacemark(f, opts) {
+  const name = (f.properties && (f.properties.name || f.properties.title)) || 'feature';
+  let pm = '<Placemark><name>' + esc(name) + '</name>';
+  if (f.properties && f.properties.description) pm += '<description>' + esc(f.properties.description) + '</description>';
+  pm += styleToKml(opts);
+  pm += geomToKml(f.geometry) + '</Placemark>';
+  return pm;
+}
+function groundOverlayToKml(g) {
+  return '<GroundOverlay><name>' + esc(g.name) + '</name>' +
+    '<Icon><href>' + esc(g.href) + '</href></Icon>' +
+    '<LatLonBox><north>' + g.north + '</north><south>' + g.south + '</south>' +
+    '<east>' + g.east + '</east><west>' + g.west + '</west>' +
+    (g.rotation ? '<rotation>' + g.rotation + '</rotation>' : '') +
+    '</LatLonBox></GroundOverlay>';
+}
+function buildKml() {
+  const parts = [];
+  const pushFeature = l => {
+    if (typeof l.toGeoJSON !== 'function') return;
+    const gj = l.toGeoJSON();
+    if (!gj || gj.type !== 'Feature') return;
+    if (l.feature && l.feature.properties) gj.properties = Object.assign({}, gj.properties, l.feature.properties);
+    parts.push(featureToPlacemark(gj, l.options));   // 携带图层当前样式
+  };
+  const walk = g => g.eachLayer(l => {
+    if (l._groundInfo) {
+      parts.push(groundOverlayToKml(l._groundInfo));   // 图片覆盖层原样写回（href 不变）
+    } else if (l.eachLayer) {
+      walk(l);   // 文件分组/GeoJSON 组，递归
+    } else {
+      pushFeature(l);
+    }
+  });
+  walk(loadedGroup);
+  drawnItems.eachLayer(pushFeature);
+  if (parts.length === 0) return null;
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document>\n<name>export</name>\n' +
+    parts.join('\n') +
+    '\n</Document>\n</kml>';
+}
+
+// ---------------- 导出：浏览器下载 ----------------
+document.getElementById('btnExportDownload').addEventListener('click', function () {
+  const kml = buildKml();
+  if (!kml) { setStatus('没有可导出的要素'); return; }
+  const blob = new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'export_' + new Date().toISOString().slice(0,19).replace(/[:T]/g,'-') + '.kml';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);   // 延迟释放，确保下载已开始
+  setStatus('KML 已通过浏览器下载');
+});
+
+// ---------------- 导出：保存到服务器目录（需经 serve.py 启动） ----------------
+document.getElementById('btnExportServer').addEventListener('click', async function () {
+  const kml = buildKml();
+  if (!kml) { setStatus('没有可导出的要素'); return; }
+  try {
+    const resp = await fetch('/api/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kml: kml })
+    });
+    const data = await resp.json();
+    if (resp.ok) setStatus('已保存到服务器：' + data.path);
+    else setStatus('保存失败：' + (data.error || resp.status));
+  } catch (err) {
+    setStatus('未检测到 Flask 服务（请用 serve.py 启动），可改用“浏览器下载”');
+  }
+});
+
+// ---------------- 导出地图视图为 PNG（整页地图快照） ----------------
+document.getElementById('btnExportPng').addEventListener('click', function () {
+  setStatus('正在生成地图 PNG ...');
+  html2canvas(document.getElementById('map'), {
+    useCORS: true,        // 跨域瓦片/图片按 CORS 重新请求
+    allowTaint: false,
+    logging: false,
+    scale: 2              // 2 倍分辨率，适合报告插图
+  }).then(canvas => {
+    canvas.toBlob(blob => {
+      if (!blob) { setStatus('PNG 生成失败'); return; }
+      const w = canvas.width, h = canvas.height;
+      canvas.width = 0; canvas.height = 0;   // 立即释放大画布内存（2倍分辨率下可达数十MB）
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'map_' + new Date().toISOString().slice(0,19).replace(/[:T]/g,'-') + '.png';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);   // 延迟释放，确保下载已开始
+      setStatus('地图 PNG 已下载（' + w + '×' + h + '）');
+    }, 'image/png');
+  }).catch(err => setStatus('PNG 生成失败：' + err.message));
+});
+
+// ---------------- 清空 ----------------
+document.getElementById('btnClear').addEventListener('click', function () {
+  if (!confirm('确定清空所有加载与绘制的要素？')) return;
+  loadedGroup.clearLayers();
+  drawnItems.clearLayers();
+  for (const k of Object.keys(loadedFiles)) delete loadedFiles[k];
+  for (const k of Object.keys(hiddenDrawn)) delete hiddenDrawn[k];
+  releaseAllUrls();            // 释放 KMZ 解压图、NaN 处理结果等全部 blob 内存
+  selectedLayer = null;
+  document.getElementById('selInfo').textContent = '当前选中：无';
+  refreshLayerList();
+  setStatus('已清空（内存已释放）');
+});
+
+refreshLayerList();
+</script>
+</body>
+</html>
